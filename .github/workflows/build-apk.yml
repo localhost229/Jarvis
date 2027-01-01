@@ -1,0 +1,319 @@
+name: Build Jarvis APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Create Android project
+        shell: bash
+        run: |
+          mkdir -p app/src/main/java/com/example/jarvis
+          mkdir -p app/src/main/res/values
+
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "Jarvis"
+          include(":app")
+          EOF
+
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.7.3" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+              id("org.jetbrains.kotlin.plugin.compose") version "2.0.21" apply false
+          }
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          EOF
+
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+              id("org.jetbrains.kotlin.plugin.compose")
+          }
+
+          android {
+              namespace = "com.example.jarvis"
+              compileSdk = 35
+
+              defaultConfig {
+                  applicationId = "com.example.jarvis"
+                  minSdk = 23
+                  targetSdk = 35
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+
+              buildFeatures {
+                  compose = true
+              }
+          }
+
+          dependencies {
+              implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+              implementation("androidx.activity:activity-compose:1.10.0")
+              implementation("androidx.compose.ui:ui")
+              implementation("androidx.compose.ui:ui-tooling-preview")
+              implementation("androidx.compose.material3:material3")
+              implementation("androidx.compose.foundation:foundation")
+              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <application
+                  android:theme="@android:style/Theme.Material.NoActionBar"
+                  android:label="JARVIS"
+                  android:usesCleartextTraffic="false">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/example/jarvis/MainActivity.kt <<'EOF'
+          package com.example.jarvis
+
+          import android.os.Bundle
+          import androidx.activity.ComponentActivity
+          import androidx.activity.compose.setContent
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.lazy.LazyColumn
+          import androidx.compose.foundation.lazy.items
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.launch
+          import kotlinx.coroutines.withContext
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import java.net.HttpURLConnection
+          import java.net.URL
+
+          class MainActivity : ComponentActivity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContent { JarvisApp() }
+              }
+          }
+
+          data class Message(val text: String, val user: Boolean)
+
+          @Composable
+          fun JarvisApp() {
+              val bg = Color(0xFF080B12)
+              val red = Color(0xFFFF303E)
+              var key by remember { mutableStateOf("") }
+              var input by remember { mutableStateOf("") }
+              var busy by remember { mutableStateOf(false) }
+              val messages = remember {
+                  mutableStateListOf(
+                      Message("JARVIS çevrimiçi. Size nasıl yardımcı olabilirim?", false)
+                  )
+              }
+              val scope = rememberCoroutineScope()
+
+              MaterialTheme {
+                  Column(
+                      Modifier.fillMaxSize().background(bg).padding(16.dp)
+                  ) {
+                      Text(
+                          "J.A.R.V.I.S.",
+                          color = red,
+                          fontSize = 30.sp
+                      )
+                      Text(
+                          "PERSONAL AI ASSISTANT",
+                          color = Color.LightGray,
+                          fontSize = 11.sp
+                      )
+                      Spacer(Modifier.height(20.dp))
+                      OutlinedTextField(
+                          value = key,
+                          onValueChange = { key = it },
+                          label = { Text("Groq API anahtarın") },
+                          modifier = Modifier.fillMaxWidth(),
+                          singleLine = true
+                      )
+                      Spacer(Modifier.height(12.dp))
+                      LazyColumn(
+                          modifier = Modifier.weight(1f).fillMaxWidth(),
+                          verticalArrangement = Arrangement.spacedBy(10.dp)
+                      ) {
+                          items(messages) { msg ->
+                              Box(
+                                  Modifier.fillMaxWidth(),
+                                  contentAlignment = if (msg.user)
+                                      Alignment.CenterEnd else Alignment.CenterStart
+                              ) {
+                                  Text(
+                                      msg.text,
+                                      color = Color.White,
+                                      modifier = Modifier
+                                          .background(
+                                              if (msg.user) Color(0xFF4A1720)
+                                              else Color(0xFF19202D),
+                                              RoundedCornerShape(14.dp)
+                                          )
+                                          .padding(12.dp)
+                                  )
+                              }
+                          }
+                      }
+                      OutlinedTextField(
+                          value = input,
+                          onValueChange = { input = it },
+                          label = { Text("JARVIS'e mesaj yaz") },
+                          modifier = Modifier.fillMaxWidth()
+                      )
+                      Spacer(Modifier.height(8.dp))
+                      Button(
+                          onClick = {
+                              val question = input.trim()
+                              if (question.isNotEmpty() && key.isNotBlank() && !busy) {
+                                  input = ""
+                                  messages.add(Message(question, true))
+                                  busy = true
+                                  scope.launch {
+                                      val answer = withContext(Dispatchers.IO) {
+                                          askGroq(key, messages.dropLast(1))
+                                      }
+                                      messages.add(Message(answer, false))
+                                      busy = false
+                                  }
+                              }
+                          },
+                          enabled = !busy,
+                          modifier = Modifier.fillMaxWidth(),
+                          colors = ButtonDefaults.buttonColors(
+                              containerColor = red
+                          )
+                      ) {
+                          Text(if (busy) "DÜŞÜNÜYOR..." else "GÖNDER")
+                      }
+                  }
+              }
+          }
+
+          fun askGroq(key: String, history: List<Message>): String {
+              return try {
+                  val url = URL("https://api.groq.com/openai/v1/chat/completions")
+                  val connection = url.openConnection() as HttpURLConnection
+                  connection.requestMethod = "POST"
+                  connection.connectTimeout = 20000
+                  connection.readTimeout = 60000
+                  connection.doOutput = true
+                  connection.setRequestProperty("Authorization", "Bearer $key")
+                  connection.setRequestProperty("Content-Type", "application/json")
+
+                  val msgs = JSONArray()
+                  msgs.put(
+                      JSONObject()
+                          .put("role", "system")
+                          .put("content", "You are JARVIS, a helpful AI assistant. Reply in Turkish.")
+                  )
+                  history.forEach {
+                      msgs.put(
+                          JSONObject()
+                              .put("role", if (it.user) "user" else "assistant")
+                              .put("content", it.text)
+                      )
+                  }
+
+                  val body = JSONObject()
+                      .put("model", "openai/gpt-oss-20b")
+                      .put("messages", msgs)
+                      .put("temperature", 0.7)
+
+                  connection.outputStream.use {
+                      it.write(body.toString().toByteArray(Charsets.UTF_8))
+                  }
+
+                  val stream = if (connection.responseCode in 200..299)
+                      connection.inputStream else connection.errorStream
+
+                  val response = stream.bufferedReader().use { it.readText() }
+                  connection.disconnect()
+
+                  val json = JSONObject(response)
+                  if (json.has("error")) {
+                      "API hatası: " + json.getJSONObject("error").optString("message")
+                  } else {
+                      json.getJSONArray("choices")
+                          .getJSONObject(0)
+                          .getJSONObject("message")
+                          .getString("content")
+                  }
+              } catch (e: Exception) {
+                  "Bağlantı hatası: ${e.message ?: "Bilinmeyen hata"}"
+              }
+          }
+          EOF
+
+      - name: Build APK
+        run: gradle assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Jarvis-Android-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
